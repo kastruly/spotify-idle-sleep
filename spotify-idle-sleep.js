@@ -1,5 +1,5 @@
 // NAME: Spotify Idle Sleep
-// AUTHOR: Sgrus_kastruly
+// AUTHOR: kastruly
 // DESCRIPTION: Cuts CPU, GPU, and RAM usage in Spotify by disabling heavy animations/blur, blocking Canvas/video autoplay, throttling rAF in the background, and parking the React route in Deep Sleep without breaking sidebar icons.
 
 (function SpotifyIdleSleep() {
