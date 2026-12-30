@@ -1,0 +1,14 @@
+{
+  "name": "Idle Sleep",
+  "description": "Reduces Spotify CPU, GPU, and RAM usage in the background by stopping animations/blur, blocking Canvas/video autoplay, throttling rAF, and parking the React route in Deep Sleep.",
+  "preview": "preview.png",
+  "main": "spotify-idle-sleep.js",
+  "readme": "README.md",
+  "authors": [
+    {
+      "name": "Sgrus_kastruly",
+      "url": "https://github.com/Sgrus_kastruly"
+    }
+  ],
+  "tags": ["utility", "performance", "cpu", "memory", "optimization", "battery"]
+}
