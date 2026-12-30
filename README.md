@@ -1,3 +1,5 @@
+**English** | [Русский](README.ru.md)
+
 # Spotify Idle Sleep
 
 A lightweight, zero-dependency [Spicetify](https://spicetify.app/) extension that cuts Spotify's background **CPU, GPU, and memory usage** without breaking audio playback, media keys, or sidebar icons.
