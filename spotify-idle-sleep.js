@@ -1,6 +1,6 @@
 // NAME: Spotify Idle Sleep
 // AUTHOR: kastruly
-// DESCRIPTION: Cuts CPU, GPU, and RAM usage in Spotify by disabling heavy animations/blur, blocking Canvas/video autoplay, throttling rAF in the background, and parking the React route in Deep Sleep without breaking sidebar icons.
+// DESCRIPTION: Cuts CPU, GPU, and RAM usage in Spotify by disabling heavy animations/blur, blocking Canvas/video autoplay, throttling rAF in the background, optimizing Spicy Lyrics (DynamicBG/Kawarp/snow/NPV card/PiP), and parking the React route in Deep Sleep without breaking sidebar icons.
 
 (function SpotifyIdleSleep() {
   if (window.__spotifyIdleSleepLoaded) return;
@@ -16,9 +16,13 @@
     alwaysKillCanvas: false,
     softDelaySec: 10,
     deepDelaySec: 90,
+    softRafMs: 500,
+    deepRafMs: 2000,
     parkRoute: true,
     throttleRaf: true,
     pauseVideosInSleep: true,
+    spicyIntegration: true,
+    keepSpicyPopupAlive: true,
     debugLog: false,
   };
 
@@ -71,11 +75,64 @@
     );
   }
 
+  // --- Spicy Lyrics Detection Helpers ---
+  // Safe when Spicy Lyrics is not installed (all checks fail silently).
+  function hasSpicyLyrics() {
+    try {
+      return !!(
+        window.SpicyLyrics ||
+        document.getElementById("SpicyLyricsPage") ||
+        document.getElementById("SpicyLyricsNPVCard") ||
+        document.querySelector(".spicy-dynamic-bg")
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  function getSpicyPopupWindow() {
+    try {
+      const pip = window.documentPictureInPicture;
+      const w = pip && pip.window;
+      if (!w || w.closed || !w.document) return null;
+      return w.document.querySelector(".spicy-pip-wrapper") ? w : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function isSpicyPopupVisible() {
+    const popup = getSpicyPopupWindow();
+    if (!popup) return false;
+    try {
+      return !popup.document.hidden;
+    } catch {
+      return false;
+    }
+  }
+
+  function isSpicyFullscreen() {
+    try {
+      const page = document.getElementById("SpicyLyricsPage");
+      return !!(page && page.classList.contains("Fullscreen"));
+    } catch {
+      return false;
+    }
+  }
+
+  function shouldKeepPopupAlive() {
+    return !!(config.spicyIntegration && config.keepSpicyPopupAlive && isSpicyPopupVisible());
+  }
+
+  function shouldPauseSpicyVisuals() {
+    return !!(config.spicyIntegration && config.enabled && state !== "active");
+  }
+
   // --- Style Controller ---
   // IMPORTANT: Never use content-visibility: hidden or visibility: hidden on
   // sidebars/nav-bar/lists! That hides icons and triggers Chromium ResizeObserver
   // loops (100% CPU). Only disable animations, transitions, backdrop-filter,
-  // and (optionally) video/Canvas elements.
+  // and (optionally) video/Canvas elements + Spicy Lyrics decorative canvases.
   function injectStyles() {
     const existing = document.getElementById(STYLE_ID);
     if (existing) existing.remove();
@@ -113,12 +170,41 @@
       html.idle-no-canvas [data-testid="canvas-video"],
       html.idle-no-canvas .canvasVideoContainerNPV,
       html.idle-no-canvas .canvasVideoContainer,
+      html.idle-no-canvas video.AnimatedArtwork,
+      html.idle-no-canvas .CanvasLayer video,
       html.idle-soft video,
       html.idle-soft [data-testid="canvas-video"],
       html.idle-soft .canvasVideoContainerNPV,
-      html.idle-soft .canvasVideoContainer {
+      html.idle-soft .canvasVideoContainer,
+      html.idle-soft video.AnimatedArtwork,
+      html.idle-soft .CanvasLayer video {
         opacity: 0 !important;
         pointer-events: none !important;
+      }
+
+      /* Spicy Lyrics sleep optimizations: freeze decorative WebGL/2D layers
+         (Kawarp dynamic background, seasonal snow, ambient canvas) and release
+         compositor GPU layers/filters without hiding lyrics containers or sidebars. */
+      html.idle-spicy-sleep canvas.spicy-dynamic-bg,
+      html.idle-spicy-sleep .SpicySnow,
+      html.idle-spicy-sleep .SnowFrost,
+      html.idle-spicy-sleep .SnowFlakes,
+      html.idle-spicy-sleep .CanvasAmbient {
+        visibility: hidden !important;
+        pointer-events: none !important;
+      }
+
+      html.idle-spicy-sleep #SpicyLyricsPage *,
+      html.idle-spicy-sleep #SpicyLyricsNPVCard * {
+        will-change: auto !important;
+      }
+
+      html.idle-spicy-sleep #SpicyLyricsPage .LyricsContainer,
+      html.idle-spicy-sleep #SpicyLyricsPage .SpicyLyricsModal,
+      html.idle-spicy-sleep #SpicyLyricsNPVCard .LyricsContainer,
+      html.idle-spicy-sleep .spicy-dynamic-bg,
+      html.idle-spicy-sleep .CanvasAmbient {
+        filter: none !important;
       }
     `;
     (document.head || document.documentElement).appendChild(style);
@@ -131,6 +217,7 @@
     root.classList.toggle("idle-no-canvas", !!config.alwaysKillCanvas);
     root.classList.toggle("idle-soft", state === "soft" || state === "deep");
     root.classList.toggle("idle-deep", state === "deep");
+    root.classList.toggle("idle-spicy-sleep", shouldPauseSpicyVisuals());
   }
 
   // --- Safe rAF Throttler (deduplicated, active pass-through) ---
@@ -141,11 +228,25 @@
   let nextSyntheticId = 10000000;
   let rafFlushTimer = null;
 
+  function getRafDelayMs() {
+    if (state === "deep") {
+      return Math.max(500, Number(config.deepRafMs) || 2000);
+    }
+    return Math.max(100, Number(config.softRafMs) || 500);
+  }
+
   function scheduleRafFlush() {
     if (rafFlushTimer !== null) return;
+    const delayMs = getRafDelayMs();
     rafFlushTimer = setTimeout(() => {
       rafFlushTimer = null;
-      if (state === "active" || !config.throttleRaf || !config.enabled) {
+      if (
+        state === "active" ||
+        !config.throttleRaf ||
+        !config.enabled ||
+        !isWindowIdle() ||
+        shouldKeepPopupAlive()
+      ) {
         flushRafQueueNative();
         return;
       }
@@ -160,7 +261,7 @@
           log("rAF callback error:", err);
         }
       }
-    }, 500);
+    }, delayMs);
   }
 
   function flushRafQueueNative() {
@@ -178,7 +279,14 @@
   }
 
   window.requestAnimationFrame = function throttledRAF(callback) {
-    if (state === "active" || !config.throttleRaf || !config.enabled || typeof callback !== "function") {
+    if (
+      state === "active" ||
+      !config.throttleRaf ||
+      !config.enabled ||
+      !isWindowIdle() ||
+      shouldKeepPopupAlive() ||
+      typeof callback !== "function"
+    ) {
       return origRAF(callback);
     }
     const existingId = cbToId.get(callback);
@@ -221,7 +329,16 @@
     }
   }
 
+  function pruneDetachedVideos() {
+    for (const v of pausedVideos) {
+      if (!v || !v.isConnected) {
+        pausedVideos.delete(v);
+      }
+    }
+  }
+
   function pauseAllVideos() {
+    pruneDetachedVideos();
     if (!shouldBlockVideos()) return;
     try {
       const videos = document.querySelectorAll("video");
@@ -284,6 +401,14 @@
 
   function parkCurrentRoute() {
     if (!config.parkRoute) return;
+    if (shouldKeepPopupAlive()) {
+      log("Skipping route park: Spicy Lyrics Popup is visible");
+      return;
+    }
+    if (config.spicyIntegration && isSpicyFullscreen()) {
+      log("Skipping route park: Spicy Lyrics Fullscreen is active");
+      return;
+    }
     const history = getHistory();
     if (!history || !history.location) return;
     const current = history.location.pathname + (history.location.search || "");
@@ -385,8 +510,13 @@
     }
     if (isWindowIdle()) {
       scheduleSleep();
-    } else if (!manualSleep) {
-      wakeUp();
+    } else {
+      // Never leave queued throttled frames stalled when the window is focused,
+      // even if manual Deep Sleep ("Sleep now") is active.
+      flushRafQueueNative();
+      if (!manualSleep) {
+        wakeUp();
+      }
     }
   }
 
@@ -456,6 +586,32 @@
       }
     );
 
+    const spicyItem = new Spicetify.Menu.Item(
+      "Spicy Lyrics optimization",
+      config.spicyIntegration,
+      (self) => {
+        config.spicyIntegration = !config.spicyIntegration;
+        self.setState(config.spicyIntegration);
+        saveConfig(config);
+        syncHtmlClasses();
+        notify(`Spicy Lyrics opt: ${config.spicyIntegration ? "ON" : "OFF"}`);
+      }
+    );
+
+    const spicyPopupItem = new Spicetify.Menu.Item(
+      "Keep Spicy Popup Lyrics alive",
+      config.keepSpicyPopupAlive,
+      (self) => {
+        config.keepSpicyPopupAlive = !config.keepSpicyPopupAlive;
+        self.setState(config.keepSpicyPopupAlive);
+        saveConfig(config);
+        if (config.keepSpicyPopupAlive && isSpicyPopupVisible()) {
+          flushRafQueueNative();
+        }
+        notify(`Keep Spicy Popup alive: ${config.keepSpicyPopupAlive ? "ON" : "OFF"}`);
+      }
+    );
+
     const sleepNowItem = new Spicetify.Menu.Item(
       "Sleep now (test Deep Sleep)",
       false,
@@ -483,7 +639,10 @@
       () => {
         const heap = getHeapMB();
         const before = lastHeapBeforeSleep !== null ? ` (before: ${lastHeapBeforeSleep} MB)` : "";
-        notify(`Idle Sleep: ${state.toUpperCase()}${heap !== null ? ` | JS heap: ${heap} MB${before}` : ""}`);
+        const spicy = hasSpicyLyrics()
+          ? ` | Spicy: ${config.spicyIntegration ? "ON" : "OFF"}${isSpicyPopupVisible() ? " (PiP)" : isSpicyFullscreen() ? " (FS)" : ""}`
+          : "";
+        notify(`Idle Sleep: ${state.toUpperCase()}${spicy}${heap !== null ? ` | JS heap: ${heap} MB${before}` : ""}`);
       }
     );
 
@@ -492,6 +651,8 @@
       noFxItem,
       killCanvasItem,
       parkItem,
+      spicyItem,
+      spicyPopupItem,
       sleepNowItem,
       wakeNowItem,
       statsItem,

@@ -8,15 +8,17 @@ Works on **Linux, Windows, and macOS**.
 
 ## Real Benchmarks
 
-Measured on Arch Linux (Spotify `1.3.12.2781`, CEF / `Chrome/156.0.8078.80`, Spicetify `2.46.7`):
+Measured on Void Linux (`Linux 6.18.71_1`, Ryzen 5 PRO 4650U, Spotify `1.2.95.453` Flatpak, CEF / `Chrome/146.0.7680.179`, Spicetify `2.47.0`, with Spicy Lyrics installed), unfocused window while playing music (averaged over 10–15s `/proc` sampling windows):
 
-| Metric | Stock Spotify | With Idle Sleep (v2.1) | Change |
-|---|---:|---:|---:|
-| **`renderer` CPU** | `33.0%` | **`7.0%`** | **-4.7x** |
-| **`gpu-process` CPU** | `12.6%` | **`1.0%`** | **-12.6x** |
-| **Main process CPU** | `6.8%` | **`5.0%`** | -1.4x |
-| **Total Spotify CPU** | **`~53%`** | **`13.0%`** | **-4.1x** |
-| **Total PSS (RAM)** | `1 612 MB` | **`1 403–1 509 MB`** | **-103 to -209 MB** |
+| Metric | Stock Spotify | Idle Sleep v2.1 | Idle Sleep v2.2 *(+ Spicy Lyrics)* | vs Stock |
+|---|---:|---:|---:|---:|
+| **`renderer` CPU** | `46.6%` *(38.7–54.4%)* | `21.3%` *(19.2–22.4%)* | **`10.1%`** *(7.4–12.8%)* | **-4.6x** |
+| **`gpu-process` CPU** | `2.3%` *(2.2–2.3%)* | `0.4%` *(0.4–0.5%)* | **`0.45%`** *(0.4–0.5%)* | **-5.0x** |
+| **Main process CPU** | `7.5%` *(7.0–7.9%)* | `6.3%` *(6.1–6.6%)* | **`6.3%`** *(6.1–6.5%)* | **-1.2x** |
+| **Total Spotify CPU** | **`56.8%`** *(49.1–64.5%)* | `28.1%` *(26.4–29.3%)* | **`17.0%`** *(14.1–19.9%)* | **-3.3x** |
+| **Total PSS (RAM)** | `1 766–1 985 MB` | `1 909–1 942 MB` | **`1 298–1 308 MB`**\* | **-463 to -687 MB** |
+
+*\*Measured across 9 Spotify processes after a fresh restart (`AudioService` and `OnDeviceModelService`, ~67 MB combined in the earlier 11-process runs, were not spawned yet).*
 
 > *Honest note:* An extension inside Spotify's renderer cannot eliminate the base ~1.2–1.3 GB footprint of Chromium (CEF), the C++ core, and Widevine DRM. What it **does** eliminate is the constant background CPU/GPU burn and runaway React/UI bloat.
 
@@ -28,8 +30,17 @@ Measured on Arch Linux (Spotify `1.3.12.2781`, CEF / `Chrome/156.0.8078.80`, Spi
    - Pauses `<video>` elements (Canvas / clips) and intercepts new video `play` events without touching `<audio>`.
    - Throttles `requestAnimationFrame` with deduplication (`WeakMap`) and a safety queue cap.
 3. **Deep Sleep** (after `90s` unfocused or minimized):
-   - Everything from Soft Sleep, plus optionally parks the React route on `/search` so React unmounts heavy playlists, lyrics, and album grids cleanly.
+   - Everything from Soft Sleep, plus deeper rAF throttling (`0.5 FPS` / `2000ms`, vs `2 FPS` / `500ms` in Soft Sleep) and optionally parking the React route on `/search` so React unmounts heavy playlists, lyrics, and album grids cleanly.
    - Automatically restores your previous route the moment you focus the window again.
+
+## Spicy Lyrics Integration
+
+Works automatically if [Spicy Lyrics](https://github.com/Spikerko/spicy-lyrics) is installed (zero overhead and no errors when it is not):
+
+- **Decorative background & layer freeze in sleep** — hides WebGL/2D decorative layers (`canvas.spicy-dynamic-bg` / Kawarp, seasonal snow `.SpicySnow` / `.SnowFrost` / `.SnowFlakes`, `.CanvasAmbient`), pauses `video.AnimatedArtwork` and `.CanvasLayer video`, removes blur filters on lyrics/modals, and resets `will-change: auto` inside `#SpicyLyricsPage` and `#SpicyLyricsNPVCard` (keeps lyrics containers and sidebar icons intact).
+- **Popup Lyrics (Document PiP) awareness** — when a visible `.spicy-pip-wrapper` PiP window is open, skips route parking and keeps `requestAnimationFrame` unthrottled so floating lyrics stay smooth while the main Spotify window is unfocused.
+- **Fullscreen protection** — skips route parking when `#SpicyLyricsPage.Fullscreen` is active to avoid leaving fullscreen in an awkward state.
+- **Deeper Deep Sleep rAF** — throttles background `AnimationFrameLoop` / Kawarp rendering to `0.5 FPS` (`2000ms`) in Deep Sleep when Popup Lyrics is not open.
 
 ## Menu Controls
 
@@ -39,9 +50,11 @@ Open your **Profile menu -> Idle Sleep**:
 - **Always disable animations** — keep animations/blur off even while focused.
 - **Always kill Canvas/videos** — block looping Canvas `<video>` elements at all times.
 - **Park route in Deep Sleep** — toggle automatic route parking.
+- **Spicy Lyrics optimization** — freeze Spicy Lyrics decorative canvases/blur/GPU layers in sleep.
+- **Keep Spicy Popup Lyrics alive** — keep Popup Lyrics (PiP) smooth and skip route parking while it is visible.
 - **Sleep now (test Deep Sleep)** — force Deep Sleep immediately to test savings.
 - **Wake up** — return to Active mode manually.
-- **Show status** — display current state and JS heap size.
+- **Show status** — display current state, Spicy Lyrics status, and JS heap size.
 
 ## Installation
 
